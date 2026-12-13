@@ -41,3 +41,27 @@ class mem_wr_rd_seq extends uvm_sequence #(mem_seq_item);
     rd.start(m_sequencer, this);
   endtask
 endclass
+
+// Part 2: write every address once, then read every address back.
+// Each write uses non-zero data, so a location that was never written (still 00) shows up as a FAIL.
+class mem_all_addr_seq extends uvm_sequence #(mem_seq_item);
+  `uvm_object_utils(mem_all_addr_seq)
+  function new(string name = "mem_all_addr_seq"); super.new(name); endfunction
+
+  virtual task body();
+    for (int a = 0; a < 4; a++) begin                   // write addresses 0, 1, 2, 3
+      req = mem_seq_item::type_id::create("req");
+      start_item(req);
+      if (!req.randomize() with { wr_en == 1; addr == a; wdata != 0; })
+        `uvm_error("SEQ", "randomize failed")
+      finish_item(req);
+    end
+    for (int a = 0; a < 4; a++) begin                   // then read them back
+      req = mem_seq_item::type_id::create("req");
+      start_item(req);
+      if (!req.randomize() with { rd_en == 1; addr == a; })
+        `uvm_error("SEQ", "randomize failed")
+      finish_item(req);
+    end
+  endtask
+endclass
