@@ -1,0 +1,11 @@
+*.vcd
+*.wlf
+*.log
+transcript
+work/
+csrc/
+simv*
+ucli.key
+xcelium.d/
+xrun.history
+qrun.out/
