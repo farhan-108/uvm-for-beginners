@@ -2,6 +2,8 @@
 
 The code from the **Nonatech** video series *UVM Tutorial for Beginners*, on YouTube at [@NonaTechHQ](https://www.youtube.com/@NonaTechHQ).
 
+▶ **Watch Part 1:** [UVM Tutorial for Beginners: Factory, Sequences, Config DB (Part 1)](https://youtu.be/W5HoQHnAKJ0)
+
 It is a complete SystemVerilog UVM testbench for one tiny design: a memory with **4 locations of 8 bits**. Every class shown in Part 1 is here, wired together so you can run it.
 
 ## Run it in your browser (free)
