@@ -16,7 +16,11 @@ module memory (
       foreach (mem[i]) mem[i] <= 8'h00;
       rdata <= 8'h00;
     end else begin
+`ifdef PLANT_BUG
+      if (wr_en && addr != 3) mem[addr] <= wdata;   // Part 2 planted bug: address 3 is never written
+`else
       if (wr_en) mem[addr] <= wdata;   // write: stored on the clock edge
+`endif
       if (rd_en) rdata     <= mem[addr]; // read: data appears after the clock edge
     end
   end

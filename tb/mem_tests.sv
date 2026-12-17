@@ -91,3 +91,35 @@ class mem_arb_test extends mem_base_test;
     phase.drop_objection(this);
   endtask
 endclass
+
+// ---------------------------------------------------------------------------
+// Part 2 tests
+// ---------------------------------------------------------------------------
+
+// Chapter "Full run": write all four addresses, then read them back.
+// With the planted bug (+define+PLANT_BUG), the read of address 3 FAILs in the scoreboard.
+class mem_all_addr_test extends mem_base_test;
+  `uvm_component_utils(mem_all_addr_test)
+  function new(string name = "mem_all_addr_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+  virtual task run_phase(uvm_phase phase);
+    mem_all_addr_seq seq = mem_all_addr_seq::type_id::create("seq");
+    phase.raise_objection(this);
+    seq.start(env.agent.sequencer);
+    #20;
+    phase.drop_objection(this);
+  endtask
+endclass
+
+// Chapter "UVM agent: active vs passive": one config_db line makes the agent passive.
+// The printed topology then shows the agent with only its monitor: no driver, no sequencer.
+// (Nothing drives the pins in this test, so it ends at time 0. It is here to show the structure.)
+class mem_passive_test extends mem_base_test;
+  `uvm_component_utils(mem_passive_test)
+  function new(string name = "mem_passive_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+  function void build_phase(uvm_phase phase);
+    uvm_config_db#(uvm_active_passive_enum)::set(this, "env.agent", "is_active", UVM_PASSIVE);
+    super.build_phase(phase);
+  endfunction
+endclass
