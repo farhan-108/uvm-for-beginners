@@ -4,6 +4,10 @@ The code from the **Nonatech** video series *UVM Tutorial for Beginners*, on You
 
 ▶ **Watch Part 1:** [UVM Tutorial for Beginners: Factory, Sequences, Config DB (Part 1)](https://youtu.be/W5HoQHnAKJ0)
 
+▶ **Watch Part 2:** [Build a complete UVM testbench: driver, monitor, agent, scoreboard](https://youtu.be/WExnWbzn9CM)
+
+▶ **Watch Part 3:** [Coverage, virtual sequences, callbacks, events, TLM and RAL](https://youtu.be/drqG356mYrQ)
+
 It is a complete SystemVerilog UVM testbench for one tiny design: a memory with **4 locations of 8 bits**. Every class shown in Part 1, Part 2 and Part 3 is here, wired together so you can run it.
 
 ## Run it in your browser (free)
