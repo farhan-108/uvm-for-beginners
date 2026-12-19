@@ -123,3 +123,74 @@ class mem_passive_test extends mem_base_test;
     super.build_phase(phase);
   endfunction
 endclass
+
+// ---------------------------------------------------------------------------
+// Part 3 tests: they use mem_full_env, and swap in the driver with hooks
+// ---------------------------------------------------------------------------
+class mem_p3_base_test extends uvm_test;
+  `uvm_component_utils(mem_p3_base_test)
+  mem_full_env env;
+
+  function new(string name = "mem_p3_base_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+  function void build_phase(uvm_phase phase);
+    mem_driver::type_id::set_type_override(mem_hook_driver::get_type());   // the driver with hooks
+    super.build_phase(phase);
+    env = mem_full_env::type_id::create("env", this);
+  endfunction
+endclass
+
+// Chapter "Functional coverage": the random Part 2 sequence passes, but coverage shows what it missed.
+class mem_cov_test extends mem_p3_base_test;
+  `uvm_component_utils(mem_cov_test)
+  function new(string name = "mem_cov_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+  virtual task run_phase(uvm_phase phase);
+    mem_wr_rd_seq seq = mem_wr_rd_seq::type_id::create("seq");
+    phase.raise_objection(this);
+    seq.start(env.agent.sequencer);
+    #20;
+    phase.drop_objection(this);
+  endtask
+endclass
+
+// Chapter "Virtual sequences": one virtual sequence runs the whole plan. Coverage reaches 100%.
+class mem_vseq_test extends mem_p3_base_test;
+  `uvm_component_utils(mem_vseq_test)
+  function new(string name = "mem_vseq_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+  virtual task run_phase(uvm_phase phase);
+    mem_vseq vseq = mem_vseq::type_id::create("vseq");
+    phase.raise_objection(this);
+    vseq.start(env.vsqr);
+    #20;
+    phase.drop_objection(this);
+  endtask
+endclass
+
+// Chapter "Callbacks": the same plan, with idle clocks plugged in before every item. No driver code changes.
+class mem_cb_test extends mem_vseq_test;
+  `uvm_component_utils(mem_cb_test)
+  function new(string name = "mem_cb_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+  function void end_of_elaboration_phase(uvm_phase phase);
+    mem_delay_cb cb = mem_delay_cb::type_id::create("cb");
+    uvm_callbacks#(mem_hook_driver, mem_drv_cb)::add(null, cb);  // null = every mem_hook_driver
+  endfunction
+endclass
+
+// Chapter "RAL": write and check loc3 by name. With +define+PLANT_BUG, mirror() reports the mismatch.
+class mem_ral_test extends mem_p3_base_test;
+  `uvm_component_utils(mem_ral_test)
+  function new(string name = "mem_ral_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+  virtual task run_phase(uvm_phase phase);
+    mem_ral_seq seq = mem_ral_seq::type_id::create("seq");
+    seq.regmodel = env.regmodel;
+    phase.raise_objection(this);
+    uvm_event_pool::get_global("reset_done").wait_on();
+    seq.start(env.agent.sequencer);
+    #20;
+    phase.drop_objection(this);
+  endtask
+endclass
