@@ -4,7 +4,7 @@ The code from the **Nonatech** video series *UVM Tutorial for Beginners*, on You
 
 ▶ **Watch Part 1:** [UVM Tutorial for Beginners: Factory, Sequences, Config DB (Part 1)](https://youtu.be/W5HoQHnAKJ0)
 
-It is a complete SystemVerilog UVM testbench for one tiny design: a memory with **4 locations of 8 bits**. Every class shown in Part 1 and Part 2 is here, wired together so you can run it.
+It is a complete SystemVerilog UVM testbench for one tiny design: a memory with **4 locations of 8 bits**. Every class shown in Part 1, Part 2 and Part 3 is here, wired together so you can run it.
 
 ## Run it in your browser (free)
 
@@ -41,6 +41,11 @@ Addresses and data are random. To get different values, change the seed: for exa
 | `tb/mem_scoreboard.sv` | Scoreboard with a reference model | Part 2: UVM scoreboard with a reference model |
 | `tb/mem_env.sv` | Environment: agent + scoreboard | Part 2: UVM environment (env) |
 | `tb/mem_tests.sv` | The tests (below) | Phases and objections; Part 2: UVM test |
+| `tb/mem_coverage.sv` | Part 3: coverage collector (`uvm_subscriber`) with a covergroup, 2 coverpoints and a cross | Part 3: UVM functional coverage |
+| `tb/mem_virtual.sv` | Part 3: `mem_virtual_sequencer` and the virtual sequence `mem_vseq` | Part 3: Virtual sequence and virtual sequencer |
+| `tb/mem_callbacks.sv` | Part 3: callback hook `mem_drv_cb`, the driver with hooks `mem_hook_driver` (it also triggers the `reset_done` event), and `mem_delay_cb` | Part 3: UVM callbacks; UVM events |
+| `tb/mem_ral.sv` | Part 3: register model (4 registers `loc0`..`loc3`), adapter, and `mem_ral_seq` | Part 3: UVM RAL |
+| `tb/mem_full_env.sv` | Part 3: scoreboard with a `uvm_tlm_analysis_fifo`, and `mem_full_env` (agent, scoreboard, coverage, virtual sequencer, register model, predictor) | Part 3: TLM ports and the analysis FIFO |
 | `tb/mem_pkg.sv` | Package that `include`s the classes in order | |
 | `tb/tb_top.sv` | Top module: clock, reset, DUT, `config_db::set`, `run_test()` | Interface and uvm_config_db; Part 2: tb_top and run_test() |
 | `eda_playground/` | The same code as two files, ready to paste | |
@@ -56,6 +61,10 @@ Addresses and data are random. To get different values, change the seed: for exa
 | `mem_err_test` | Factory override: one line in the test swaps every `mem_driver` for `err_driver`, and the agent's code doesn't change. Look for `err_driver` in the topology and the `ERR_DRV` lines. |
 | `mem_arb_test` | Arbitration: sequences A (priority 100), B (300) and C (200) ask for the driver at once. Under `UVM_SEQ_ARB_STRICT_FIFO`, B goes first, then C, then A. |
 | `mem_all_addr_test` (Part 2) | Writes addresses 0, 1, 2, 3 with non-zero data, then reads them back in order. Clean design: 4 PASS. With the planted bug: the read of address 3 FAILs. |
+| `mem_cov_test` (Part 3) | The random Part 2 sequence on the Part 3 environment. Prints `Functional coverage = ...%` at the end. Some cross bins are usually empty. |
+| `mem_vseq_test` (Part 3) | The virtual sequence: waits for the `reset_done` event, runs `mem_all_addr_seq`, then a write and a read sequence at the same time. Coverage reaches 100%. |
+| `mem_cb_test` (Part 3) | Same as `mem_vseq_test`, with `mem_delay_cb` plugged in: look for `[CB] waited N idle clocks`. |
+| `mem_ral_test` (Part 3) | Writes 17 to `loc3` by name, then `mirror(UVM_CHECK)` and `read()`. With the planted bug, `mirror` reports that the value read from the DUT does not match the mirrored value. |
 | `mem_passive_test` (Part 2) | One `uvm_config_db` line makes the agent passive. The topology shows the agent with only its monitor. Nothing drives the pins, so it ends at time 0. |
 
 ## Part 2: plant a bug and watch the scoreboard catch it
@@ -66,6 +75,16 @@ Addresses and data are random. To get different values, change the seed: for exa
 - Your own simulator: add `+define+PLANT_BUG` to the compile command.
 
 You should see 3 `PASS` lines, then `UVM_ERROR ... [SCB] FAIL addr=3 expected=.. got=0`, `Reads checked: 3 passed, 1 failed`, and `UVM_ERROR : 1` in the summary. With `mem_wr_rd_test` the random addresses may not catch it: a random test can miss a bug.
+
+## Part 3: coverage, virtual sequences, callbacks, events, TLM and RAL
+
+The Part 3 tests use `mem_full_env` and swap in `mem_hook_driver` with a factory override (in `mem_p3_base_test`). Try them with the planted bug on:
+
+- `+define+PLANT_BUG +UVM_TESTNAME=mem_cov_test`: the scoreboard may report 0 failures, and the coverage line shows why the bug was missed.
+- `+define+PLANT_BUG +UVM_TESTNAME=mem_vseq_test`: coverage reaches 100%, and the scoreboard FAILs at address 3.
+- `+define+PLANT_BUG +UVM_TESTNAME=mem_ral_test`: the register model reports the mismatch on `regmodel.loc3`.
+
+Coverage numbers need a simulator that supports covergroups (most commercial ones on EDA Playground do).
 
 ## Challenges from the video
 
@@ -102,3 +121,10 @@ MIT. Use it, change it, share it.
 6. Comment out `seq_item_port.item_done();` in `mem_driver`. The sequence hangs in `finish_item`, and UVM reports an error on the next `get_next_item`.
 7. Comment out the `connect` line in `mem_env`. Every test now "passes" with `Reads checked: 0 passed, 0 failed`.
 8. Plant your own bug in `rtl/memory.sv` (for example, make a write to address 3 land in address 2) and see which reads fail.
+
+### Part 3 challenges
+
+9. In `mem_coverage`, add a coverpoint on `wdata` with bins `zero`, `low` (1 to 127) and `high` (128 to 255). Which bin does `mem_all_addr_seq` never hit?
+10. In `mem_vseq`, change `reset_done.wait_on()` to `reset_done.wait_trigger()` and start the sequence later with `#50;` before it. The test hangs.
+11. Write a callback that sets `req.wdata = 8'hFF` in `pre_drive`. Does the scoreboard catch it? Why not?
+12. In `mem_ral_seq`, replace `loc[3]` with `loc[2]`, run with the planted bug, and check that the error goes away.

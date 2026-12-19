@@ -290,6 +290,245 @@ package mem_pkg;
       agent.monitor.item_collected_port.connect(scb.item_collected_export);
     endfunction
   endclass
+  // Part 3: functional coverage. A subscriber listens to the monitor and records what really happened.
+  class mem_coverage extends uvm_subscriber #(mem_seq_item);
+    `uvm_component_utils(mem_coverage)
+    mem_seq_item item;
+
+    covergroup mem_cg;
+      addr_cp : coverpoint item.addr;                              // 4 bins: addresses 0, 1, 2, 3
+      op_cp   : coverpoint item.wr_en { bins read  = {0};          // 2 bins: read and write
+                                        bins write = {1}; }
+      addr_x_op : cross addr_cp, op_cp;                            // 8 bins: every address written AND read
+    endgroup
+
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+      mem_cg = new();                                              // a covergroup must be constructed
+    endfunction
+
+    // called by the monitor's analysis port, once per transaction
+    virtual function void write(mem_seq_item t);
+      item = t;
+      mem_cg.sample();
+    endfunction
+
+    function void report_phase(uvm_phase phase);
+      `uvm_info("COV", $sformatf("Functional coverage = %0.1f%%", mem_cg.get_coverage()), UVM_NONE)
+    endfunction
+  endclass
+  // Part 3: callbacks and events.
+  typedef class mem_hook_driver;
+
+  // The callback base class: one empty hook. It does nothing until a test plugs in a child class.
+  class mem_drv_cb extends uvm_callback;
+    `uvm_object_utils(mem_drv_cb)
+    function new(string name = "mem_drv_cb"); super.new(name); endfunction
+    virtual task pre_drive(mem_hook_driver drv, mem_seq_item req); endtask
+  endclass
+
+  // The Part 2 driver with two additions: an event when reset ends, and a callback hook before each item.
+  class mem_hook_driver extends mem_driver;
+    `uvm_component_utils(mem_hook_driver)
+    `uvm_register_cb(mem_hook_driver, mem_drv_cb)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+
+    virtual task run_phase(uvm_phase phase);
+      uvm_event reset_done = uvm_event_pool::get_global("reset_done");
+      vif.drv_cb.wr_en <= 0;
+      vif.drv_cb.rd_en <= 0;
+      @(negedge vif.reset);
+      reset_done.trigger();                                        // event: tell anyone waiting that reset is over
+      forever begin
+        seq_item_port.get_next_item(req);
+        `uvm_do_callbacks(mem_hook_driver, mem_drv_cb, pre_drive(this, req))   // hook: plugged-in code runs here
+        drive(req);
+        seq_item_port.item_done();
+      end
+    endtask
+  endclass
+
+  // A callback a test can plug in: wait 1 to 3 idle clocks before each item.
+  class mem_delay_cb extends mem_drv_cb;
+    `uvm_object_utils(mem_delay_cb)
+    function new(string name = "mem_delay_cb"); super.new(name); endfunction
+
+    virtual task pre_drive(mem_hook_driver drv, mem_seq_item req);
+      int n = $urandom_range(1, 3);
+      repeat (n) @(drv.vif.drv_cb);
+      `uvm_info("CB", $sformatf("waited %0d idle clocks", n), UVM_MEDIUM)
+    endtask
+  endclass
+  // Part 3: virtual sequencer and virtual sequence.
+
+  // A virtual sequencer drives no pins. It only holds handles to the real sequencers.
+  class mem_virtual_sequencer extends uvm_sequencer;
+    `uvm_component_utils(mem_virtual_sequencer)
+    mem_sequencer mem_sqr;                                         // set by the env in connect_phase
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+  endclass
+
+  // A virtual sequence makes no items itself. It starts other sequences, in order, on real sequencers.
+  class mem_vseq extends uvm_sequence;
+    `uvm_object_utils(mem_vseq)
+    `uvm_declare_p_sequencer(mem_virtual_sequencer)
+    function new(string name = "mem_vseq"); super.new(name); endfunction
+
+    virtual task body();
+      mem_all_addr_seq fill = mem_all_addr_seq::type_id::create("fill");
+      mem_wr_seq       wr   = mem_wr_seq::type_id::create("wr");
+      mem_rd_seq       rd   = mem_rd_seq::type_id::create("rd");
+      uvm_event reset_done  = uvm_event_pool::get_global("reset_done");
+      reset_done.wait_on();                                        // 1. wait for the driver's event
+      fill.start(p_sequencer.mem_sqr, this);                       // 2. write and read every address
+      fork                                                         // 3. random writes and reads together
+        wr.start(p_sequencer.mem_sqr, this);
+        rd.start(p_sequencer.mem_sqr, this);
+      join
+    endtask
+  endclass
+  // Part 3: the register layer (RAL). Our 4 memory locations, modelled as 4 registers.
+
+  class mem_reg extends uvm_reg;
+    `uvm_object_utils(mem_reg)
+    rand uvm_reg_field data;
+    function new(string name = "mem_reg"); super.new(name, 8, UVM_NO_COVERAGE); endfunction
+
+    virtual function void build();
+      data = uvm_reg_field::type_id::create("data");
+      // parent, size, lsb, access, volatile, reset value, has reset, is rand, individually accessible
+      data.configure(this, 8, 0, "RW", 0, 8'h00, 1, 1, 0);
+    endfunction
+  endclass
+
+  class mem_reg_block extends uvm_reg_block;
+    `uvm_object_utils(mem_reg_block)
+    rand mem_reg loc[4];
+    function new(string name = "mem_reg_block"); super.new(name, UVM_NO_COVERAGE); endfunction
+
+    virtual function void build();
+      default_map = create_map("map", 0, 1, UVM_LITTLE_ENDIAN);   // base 0, 1 byte per address
+      foreach (loc[i]) begin
+        loc[i] = mem_reg::type_id::create($sformatf("loc%0d", i));
+        loc[i].configure(this);
+        loc[i].build();
+        default_map.add_reg(loc[i], i, "RW");                      // loc0 at address 0 ... loc3 at 3
+      end
+      lock_model();
+    endfunction
+  endclass
+
+  // The adapter translates between a register operation and our bus item.
+  class mem_reg_adapter extends uvm_reg_adapter;
+    `uvm_object_utils(mem_reg_adapter)
+    function new(string name = "mem_reg_adapter"); super.new(name); endfunction
+
+    virtual function uvm_sequence_item reg2bus(const ref uvm_reg_bus_op rw);
+      mem_seq_item item = mem_seq_item::type_id::create("item");
+      item.addr  = rw.addr;
+      item.wr_en = (rw.kind == UVM_WRITE);
+      item.rd_en = (rw.kind == UVM_READ);
+      item.wdata = rw.data;
+      return item;
+    endfunction
+
+    virtual function void bus2reg(uvm_sequence_item bus_item, ref uvm_reg_bus_op rw);
+      mem_seq_item item;
+      if (!$cast(item, bus_item))
+        `uvm_fatal("ADAPT", "bus_item is not a mem_seq_item")
+      rw.kind   = item.wr_en ? UVM_WRITE : UVM_READ;
+      rw.addr   = item.addr;
+      rw.data   = item.wr_en ? item.wdata : item.rdata;
+      rw.status = UVM_IS_OK;
+    endfunction
+  endclass
+
+  // A register sequence: write and check by name, not by address.
+  class mem_ral_seq extends uvm_sequence #(mem_seq_item);
+    `uvm_object_utils(mem_ral_seq)
+    mem_reg_block regmodel;
+    function new(string name = "mem_ral_seq"); super.new(name); endfunction
+
+    virtual task body();
+      uvm_status_e   status;
+      uvm_reg_data_t value;
+      regmodel.loc[3].write(status, 8'h17);                        // 1. write by name
+      regmodel.loc[3].mirror(status, UVM_CHECK);                   // 2. read it and compare with the model
+      regmodel.loc[3].read(status, value);                         // 3. read the value into a variable
+      `uvm_info("RAL", $sformatf("loc3 = %0h", value), UVM_LOW)
+    endtask
+  endclass
+  // Part 3: a scoreboard that buffers items in a TLM FIFO and checks them in run_phase.
+  class mem_fifo_scoreboard extends uvm_scoreboard;
+    `uvm_component_utils(mem_fifo_scoreboard)
+    uvm_tlm_analysis_fifo #(mem_seq_item) fifo;                    // stores every item the monitor writes
+    bit [7:0] ref_mem [4];
+    int pass_count, fail_count;
+
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+
+    function void build_phase(uvm_phase phase);
+      super.build_phase(phase);
+      fifo = new("fifo", this);
+      foreach (ref_mem[i]) ref_mem[i] = 8'h00;
+    endfunction
+
+    virtual task run_phase(uvm_phase phase);
+      mem_seq_item pkt;
+      forever begin
+        fifo.get(pkt);                                             // blocks until the FIFO has an item
+        if (pkt.wr_en) ref_mem[pkt.addr] = pkt.wdata;
+        else if (pkt.rdata == ref_mem[pkt.addr]) pass_count++;
+        else begin
+          fail_count++;
+          `uvm_error("SCB", $sformatf("FAIL addr=%0d expected=%0h got=%0h",
+                                      pkt.addr, ref_mem[pkt.addr], pkt.rdata))
+        end
+      end
+    endtask
+
+    function void report_phase(uvm_phase phase);
+      `uvm_info("SCB", $sformatf("Reads checked: %0d passed, %0d failed", pass_count, fail_count), UVM_NONE)
+    endfunction
+  endclass
+
+  // Part 3 environment: the Part 2 agent, plus coverage, a virtual sequencer and the register model.
+  class mem_full_env extends uvm_env;
+    `uvm_component_utils(mem_full_env)
+    mem_agent                       agent;
+    mem_fifo_scoreboard             scb;
+    mem_coverage                    cov;
+    mem_virtual_sequencer           vsqr;
+    mem_reg_block                   regmodel;
+    mem_reg_adapter                 adapter;
+    uvm_reg_predictor #(mem_seq_item) predictor;
+
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+
+    function void build_phase(uvm_phase phase);
+      super.build_phase(phase);
+      agent     = mem_agent::type_id::create("agent", this);
+      scb       = mem_fifo_scoreboard::type_id::create("scb", this);
+      cov       = mem_coverage::type_id::create("cov", this);
+      vsqr      = mem_virtual_sequencer::type_id::create("vsqr", this);
+      predictor = uvm_reg_predictor#(mem_seq_item)::type_id::create("predictor", this);
+      adapter   = mem_reg_adapter::type_id::create("adapter");
+      regmodel  = mem_reg_block::type_id::create("regmodel");
+      regmodel.build();
+    endfunction
+
+    function void connect_phase(uvm_phase phase);
+      // one analysis port, three listeners
+      agent.monitor.item_collected_port.connect(scb.fifo.analysis_export);
+      agent.monitor.item_collected_port.connect(cov.analysis_export);
+      agent.monitor.item_collected_port.connect(predictor.bus_in);
+      vsqr.mem_sqr = agent.sequencer;
+      regmodel.default_map.set_sequencer(agent.sequencer, adapter);
+      regmodel.default_map.set_auto_predict(0);                    // the predictor updates the model instead
+      predictor.map     = regmodel.default_map;
+      predictor.adapter = adapter;
+    endfunction
+  endclass
   // Tests
   class mem_base_test extends uvm_test;
     `uvm_component_utils(mem_base_test)
@@ -414,6 +653,77 @@ package mem_pkg;
       uvm_config_db#(uvm_active_passive_enum)::set(this, "env.agent", "is_active", UVM_PASSIVE);
       super.build_phase(phase);
     endfunction
+  endclass
+
+  // ---------------------------------------------------------------------------
+  // Part 3 tests: they use mem_full_env, and swap in the driver with hooks
+  // ---------------------------------------------------------------------------
+  class mem_p3_base_test extends uvm_test;
+    `uvm_component_utils(mem_p3_base_test)
+    mem_full_env env;
+
+    function new(string name = "mem_p3_base_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+    function void build_phase(uvm_phase phase);
+      mem_driver::type_id::set_type_override(mem_hook_driver::get_type());   // the driver with hooks
+      super.build_phase(phase);
+      env = mem_full_env::type_id::create("env", this);
+    endfunction
+  endclass
+
+  // Chapter "Functional coverage": the random Part 2 sequence passes, but coverage shows what it missed.
+  class mem_cov_test extends mem_p3_base_test;
+    `uvm_component_utils(mem_cov_test)
+    function new(string name = "mem_cov_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+    virtual task run_phase(uvm_phase phase);
+      mem_wr_rd_seq seq = mem_wr_rd_seq::type_id::create("seq");
+      phase.raise_objection(this);
+      seq.start(env.agent.sequencer);
+      #20;
+      phase.drop_objection(this);
+    endtask
+  endclass
+
+  // Chapter "Virtual sequences": one virtual sequence runs the whole plan. Coverage reaches 100%.
+  class mem_vseq_test extends mem_p3_base_test;
+    `uvm_component_utils(mem_vseq_test)
+    function new(string name = "mem_vseq_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+    virtual task run_phase(uvm_phase phase);
+      mem_vseq vseq = mem_vseq::type_id::create("vseq");
+      phase.raise_objection(this);
+      vseq.start(env.vsqr);
+      #20;
+      phase.drop_objection(this);
+    endtask
+  endclass
+
+  // Chapter "Callbacks": the same plan, with idle clocks plugged in before every item. No driver code changes.
+  class mem_cb_test extends mem_vseq_test;
+    `uvm_component_utils(mem_cb_test)
+    function new(string name = "mem_cb_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+    function void end_of_elaboration_phase(uvm_phase phase);
+      mem_delay_cb cb = mem_delay_cb::type_id::create("cb");
+      uvm_callbacks#(mem_hook_driver, mem_drv_cb)::add(null, cb);  // null = every mem_hook_driver
+    endfunction
+  endclass
+
+  // Chapter "RAL": write and check loc3 by name. With +define+PLANT_BUG, mirror() reports the mismatch.
+  class mem_ral_test extends mem_p3_base_test;
+    `uvm_component_utils(mem_ral_test)
+    function new(string name = "mem_ral_test", uvm_component parent = null); super.new(name, parent); endfunction
+
+    virtual task run_phase(uvm_phase phase);
+      mem_ral_seq seq = mem_ral_seq::type_id::create("seq");
+      seq.regmodel = env.regmodel;
+      phase.raise_objection(this);
+      uvm_event_pool::get_global("reset_done").wait_on();
+      seq.start(env.agent.sequencer);
+      #20;
+      phase.drop_objection(this);
+    endtask
   endclass
 endpackage
 

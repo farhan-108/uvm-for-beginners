@@ -13,5 +13,10 @@ package mem_pkg;
   `include "mem_agent.sv"        // sequencer + driver + monitor
   `include "mem_scoreboard.sv"   // reference model + compare
   `include "mem_env.sv"          // agent + scoreboard
+  `include "mem_coverage.sv"     // Part 3: functional coverage
+  `include "mem_callbacks.sv"    // Part 3: callback hook, driver with hooks, reset event
+  `include "mem_virtual.sv"      // Part 3: virtual sequencer + virtual sequence
+  `include "mem_ral.sv"          // Part 3: register model, adapter, register sequence
+  `include "mem_full_env.sv"     // Part 3: FIFO scoreboard + full environment
   `include "mem_tests.sv"        // the tests
 endpackage
